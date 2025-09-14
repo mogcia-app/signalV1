@@ -24,3 +24,90 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Font Awesome - インストール済み */
+/* Boxicons - インストール済み */
+
+/* カスタムスタイル */
+.logo {
+  font-family: 'Inter', sans-serif;
+}
+
+/* チャット用アニメーション */
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-slide-up {
+  animation: slide-up 0.3s ease-out;
+}
+
+.animate-fade-in {
+  animation: fade-in 0.5s ease-out;
+}
+
+.logo-dot {
+  color: #ff8a15;
+}
+
+.header {
+  box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.1);
+}
+
+.sidebar {
+  box-shadow: 2px 0 4px 0 rgba(0, 0, 0, 0.1);
+}
+
+.nav-section-title {
+  color: #64748b;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+
+.nav-item a {
+  display: block;
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  text-decoration: none;
+  transition: all 0.2s ease-in-out;
+}
+
+.nav-item a:hover {
+  background-color: #fff7ed;
+}
+
+.nav-item a.active {
+  background-color: #ffedd5;
+  color: #ea580c;
+}
+
+/* スクロール動作の制御 */
+html {
+  scroll-behavior: smooth;
+}
+
+/* fixed要素がある場合のスクロール調整 */
+body {
+  scroll-padding-top: 80px; /* Headerの高さ分のパディング */
+}
+
+/* Next.jsの自動スクロール警告を抑制 */
+[data-nextjs-scroll-focus-boundary] {
+  scroll-margin-top: 80px;
+}

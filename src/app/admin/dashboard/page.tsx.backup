@@ -1,0 +1,2641 @@
+'use client'
+
+import React, { useState, useEffect, useMemo, useCallback } from 'react'
+import AdminLayout from '../components/AdminLayout'
+import ProtectedRoute from '@/components/ProtectedRoute'
+import { useAuth } from '@/contexts/AuthContext'
+import { useOptimizedFetch } from '@/hooks/useOptimizedFetch'
+
+interface DashboardStats {
+  totalUsers: number
+  totalTeams: number
+  newUsersThisMonth: number
+  newTeamsThisMonth: number
+  activeUsers: number
+  toolActivity: number
+  adminActivity: number
+}
+
+interface RecentActivity {
+  action: string
+  timestamp: string
+  source: string
+}
+
+interface RealtimeStats {
+  activeUsers: {
+    current: number
+    trend: 'up' | 'down'
+    change: number
+  }
+  systemLoad: {
+    cpu: number
+    memory: number
+    disk: number
+    status: 'normal' | 'warning' | 'critical'
+  }
+  errorRate: {
+    current: string
+    trend: 'up' | 'down'
+    change: string
+  }
+  responseTime: {
+    average: number
+    p95: number
+    status: 'fast' | 'normal' | 'slow'
+  }
+  lastUpdated: string
+}
+
+interface ChartData {
+  userGrowth: Array<{
+    month: string
+    users: number
+    teams: number
+  }>
+  activity: Array<{
+    date: string
+    toolActivity: number
+    adminActivity: number
+    totalActivity: number
+  }>
+  usage: {
+    database: number
+    storage: number
+    bandwidth: number
+    cache: number
+  }
+  performance: Array<{
+    date: string
+    responseTime: number
+    uptime: number
+    errors: number
+  }>
+  lastUpdated: string
+}
+
+interface AlertData {
+  systemAlerts: Array<{
+    id: string
+    type: 'warning' | 'error' | 'info' | 'success'
+    title: string
+    message: string
+    timestamp: string
+    severity: 'low' | 'medium' | 'high' | 'critical'
+    status: 'active' | 'resolved' | 'dismissed'
+  }>
+  pendingTasks: Array<{
+    id: string
+    title: string
+    description: string
+    priority: 'low' | 'medium' | 'high' | 'critical'
+    dueDate: string
+    assignee: string
+    status: 'pending' | 'in_progress' | 'completed'
+  }>
+  maintenanceSchedule: Array<{
+    id: string
+    title: string
+    description: string
+    scheduledDate: string
+    duration: number
+    type: 'scheduled' | 'emergency' | 'optimization'
+    status: 'upcoming' | 'in_progress' | 'completed'
+  }>
+  urgentNotifications: Array<{
+    id: string
+    type: 'critical' | 'warning' | 'info'
+    title: string
+    message: string
+    timestamp: string
+    actionRequired: boolean
+  }>
+  lastUpdated: string
+}
+
+interface HealthData {
+  database: {
+    status: 'healthy' | 'warning' | 'critical'
+    connectionCount: number
+    responseTime: number
+    uptime: number
+    lastBackup: string
+    size: {
+      used: number
+      total: number
+      percentage: number
+    }
+    queries: {
+      total: number
+      slow: number
+      errors: number
+    }
+  }
+  api: {
+    status: 'healthy' | 'warning' | 'critical'
+    averageResponseTime: number
+    p95ResponseTime: number
+    p99ResponseTime: number
+    successRate: number
+    requestsPerMinute: number
+    errorRate: number
+    endpoints: Array<{
+      name: string
+      responseTime: number
+      successRate: number
+      calls: number
+    }>
+  }
+  storage: {
+    status: 'healthy' | 'warning' | 'critical'
+    total: {
+      size: number
+      used: number
+      available: number
+      percentage: number
+    }
+    breakdown: {
+      database: number
+      logs: number
+      backups: number
+      cache: number
+      uploads: number
+    }
+    growthRate: number
+    cleanup: {
+      lastRun: string
+      nextScheduled: string
+      spaceFreed: number
+    }
+  }
+  system: {
+    cpu: {
+      usage: number
+      cores: number
+      loadAverage: number[]
+      temperature: number
+    }
+    memory: {
+      usage: number
+      total: number
+      used: number
+      available: number
+      swap: {
+        usage: number
+        total: number
+      }
+    }
+    disk: {
+      usage: number
+      total: number
+      used: number
+      available: number
+      iops: number
+      throughput: number
+    }
+  }
+  network: {
+    status: 'healthy' | 'warning' | 'critical'
+    bandwidth: {
+      incoming: number
+      outgoing: number
+      total: number
+    }
+    latency: {
+      average: number
+      min: number
+      max: number
+    }
+    connections: {
+      active: number
+      established: number
+      timeWait: number
+    }
+    errors: {
+      dropped: number
+      retransmitted: number
+      checksum: number
+    }
+  }
+  lastUpdated: string
+}
+
+interface EventsData {
+  systemErrors: Array<{
+    id: string
+    type: 'error' | 'warning' | 'info'
+    severity: 'low' | 'medium' | 'high' | 'critical'
+    title: string
+    message: string
+    timestamp: string
+    source: string
+    errorCode: string
+    stackTrace: string | null
+    resolved: boolean
+    impact: 'low' | 'medium' | 'high' | 'critical'
+  }>
+  securityEvents: Array<{
+    id: string
+    type: 'security' | 'auth' | 'access'
+    severity: 'low' | 'medium' | 'high' | 'critical'
+    title: string
+    message: string
+    timestamp: string
+    source: string
+    ipAddress: string
+    userAgent: string
+    location: string
+    attempts?: number
+    blocked?: boolean
+    changedBy?: string
+    changes?: string[]
+    keyType?: string
+    action: string
+  }>
+  configChanges: Array<{
+    id: string
+    type: 'config' | 'system' | 'feature'
+    severity: 'low' | 'medium' | 'high' | 'critical'
+    title: string
+    message: string
+    timestamp: string
+    source: string
+    changedBy: string
+    changes: Array<{
+      key: string
+      oldValue: string
+      newValue: string
+    }>
+    impact: 'low' | 'medium' | 'high' | 'critical'
+    requiresRestart: boolean
+    action: string
+  }>
+  maintenanceEvents: Array<{
+    id: string
+    type: 'maintenance' | 'backup' | 'update'
+    severity: 'low' | 'medium' | 'high' | 'critical'
+    title: string
+    message: string
+    timestamp: string
+    source: string
+    duration: number
+    status: 'scheduled' | 'in_progress' | 'completed' | 'failed'
+    tasks: string[]
+    impact: 'low' | 'medium' | 'high' | 'critical'
+    downtime: number
+    action: string
+  }>
+  summary: {
+    totalEvents: number
+    criticalEvents: number
+    highEvents: number
+    unresolvedEvents: number
+    last24Hours: number
+  }
+  lastUpdated: string
+}
+
+interface PerformanceData {
+  pageLoadTimes: {
+    average: number
+    median: number
+    p95: number
+    p99: number
+    min: number
+    max: number
+    trend: 'improving' | 'degrading' | 'stable'
+    pages: Array<{
+      name: string
+      loadTime: number
+      visits: number
+      bounceRate: number
+    }>
+  }
+  memoryUsage: {
+    current: number
+    peak: number
+    average: number
+    total: number
+    percentage: number
+    trend: 'increasing' | 'decreasing' | 'stable'
+    breakdown: {
+      heap: number
+      stack: number
+      cache: number
+      buffers: number
+    }
+    garbageCollection: {
+      totalCollections: number
+      averagePause: number
+      lastCollection: string
+      efficiency: number
+    }
+  }
+  cpuUsage: {
+    current: number
+    peak: number
+    average: number
+    cores: number
+    loadAverage: number[]
+    temperature: number
+    frequency: number
+    processes: Array<{
+      name: string
+      pid: number
+      cpu: number
+      memory: number
+      uptime: number
+    }>
+  }
+  networkPerformance: {
+    bandwidth: {
+      incoming: number
+      outgoing: number
+      utilization: number
+    }
+    latency: {
+      average: number
+      min: number
+      max: number
+      jitter: number
+    }
+    throughput: {
+      requestsPerSecond: number
+      bytesPerSecond: number
+      packetsPerSecond: number
+    }
+    errors: {
+      dropped: number
+      retransmitted: number
+      checksum: number
+    }
+  }
+  databasePerformance: {
+    queryTimes: {
+      average: number
+      median: number
+      p95: number
+      p99: number
+      slowQueries: number
+    }
+    connections: {
+      active: number
+      max: number
+      utilization: number
+      waiting: number
+    }
+    cache: {
+      hitRate: number
+      missRate: number
+      evictions: number
+      size: number
+    }
+    locks: {
+      tableLocks: number
+      rowLocks: number
+      deadlocks: number
+    }
+  }
+  applicationPerformance: {
+    responseTimes: {
+      api: {
+        average: number
+        p95: number
+        p99: number
+      }
+      database: {
+        average: number
+        p95: number
+        p99: number
+      }
+      external: {
+        average: number
+        p95: number
+        p99: number
+      }
+    }
+    throughput: {
+      requestsPerMinute: number
+      concurrentUsers: number
+      sessionsPerHour: number
+    }
+    errors: {
+      rate: number
+      count: number
+      types: {
+        '4xx': number
+        '5xx': number
+        timeout: number
+      }
+    }
+  }
+  resourceHistory: Array<{
+    hour: number
+    cpu: number
+    memory: number
+    disk: number
+    network: number
+  }>
+  summary: {
+    overallScore: number
+    bottlenecks: string[]
+    recommendations: string[]
+  }
+  lastUpdated: string
+}
+
+export default function DashboardPage() {
+  const { user } = useAuth()
+  const [stats, setStats] = useState<DashboardStats | null>(null)
+  const [recentActivity, setRecentActivity] = useState<RecentActivity[]>([])
+  const [realtimeStats, setRealtimeStats] = useState<RealtimeStats | null>(null)
+  const [chartData, setChartData] = useState<ChartData | null>(null)
+  const [alertData, setAlertData] = useState<AlertData | null>(null)
+  const [healthData, setHealthData] = useState<HealthData | null>(null)
+  const [eventsData, setEventsData] = useState<EventsData | null>(null)
+  const [performanceData, setPerformanceData] = useState<PerformanceData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null)
+
+  useEffect(() => {
+    const initializeDashboard = async () => {
+      try {
+        setLastUpdated(new Date())
+        console.log('ダッシュボード初期化開始')
+        
+        // メインのダッシュボードデータを先に取得
+        await fetchDashboardData()
+        
+        // その他のデータを並行して取得
+        Promise.allSettled([
+          fetchRealtimeStats(),
+          fetchChartData(),
+          fetchAlertData(),
+          fetchHealthData(),
+          fetchEventsData(),
+          fetchPerformanceData()
+        ]).then(results => {
+          results.forEach((result, index) => {
+            if (result.status === 'rejected') {
+              console.error(`API ${index} failed:`, result.reason)
+            }
+          })
+        })
+        
+        console.log('ダッシュボード初期化完了')
+      } catch (error) {
+        console.error('ダッシュボード初期化エラー:', error)
+      }
+    }
+    
+    initializeDashboard()
+    
+    // リアルタイム統計を30秒ごとに更新
+    const interval = setInterval(() => {
+      fetchRealtimeStats()
+    }, 30000)
+    
+    return () => clearInterval(interval)
+  }, [])
+
+  const fetchDashboardData = async () => {
+    try {
+      setLoading(true)
+      console.log('🔍 fetchDashboardData開始')
+      
+      if (!user) {
+        console.error('❌ ユーザーが認証されていません')
+        return
+      }
+      
+      console.log('🔍 認証されたユーザー:', {
+        uid: user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified
+      })
+      
+      // 管理者権限確認用のメールアドレスをログ出力
+      console.log('📧 管理者権限確認用メールアドレス:', user.email)
+      
+      const idToken = await user.getIdToken()
+      console.log('🔍 IDトークン取得成功:', idToken.slice(0, 20) + '...')
+      
+      // トークンの内容を確認
+      try {
+        const tokenParts = idToken.split('.')
+        if (tokenParts.length === 3) {
+          // Firebase ID tokens use URL-safe base64 encoding
+          let base64Payload = tokenParts[1].replace(/-/g, '+').replace(/_/g, '/')
+          // Add padding if necessary
+          while (base64Payload.length % 4) {
+            base64Payload += '='
+          }
+          const payload = JSON.parse(atob(base64Payload))
+          console.log('🔍 トークンペイロード:', {
+            uid: payload.uid,
+            email: payload.email,
+            role: payload.role,
+            admin: payload.admin,
+            isAdmin: payload.isAdmin,
+            customClaims: payload,
+            exp: new Date(payload.exp * 1000).toISOString()
+          })
+        }
+      } catch (e) {
+        console.log('🔍 トークンパースエラー:', e)
+      }
+      
+      const response = await fetch('/api/admin/dashboard/stats', {
+        headers: {
+          'Authorization': `Bearer ${idToken}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      
+      console.log('🔍 /api/admin/dashboard/stats レスポンス:', {
+        status: response.status,
+        ok: response.ok,
+        statusText: response.statusText
+      })
+      
+      if (!response.ok) {
+        const errorText = await response.text()
+        console.error('❌ API response not ok:', {
+          status: response.status,
+          statusText: response.statusText,
+          errorText: errorText,
+          url: '/api/admin/dashboard/stats',
+          headers: Object.fromEntries(response.headers.entries())
+        })
+        throw new Error(`Failed to fetch dashboard data: ${response.status} ${response.statusText} - ${errorText}`)
+      }
+      
+      const data = await response.json()
+      console.log('✅ ダッシュボードデータ取得成功:', data)
+      
+      if (data.stats) {
+        setStats(data.stats)
+      }
+      if (data.recentActivity) {
+        setRecentActivity(data.recentActivity)
+      }
+      setLastUpdated(new Date())
+    } catch (error) {
+      console.error('❌ Error fetching dashboard data:', error)
+      // エラー時はデフォルト値を設定
+      setStats({
+        totalUsers: 0,
+        totalTeams: 0,
+        newUsersThisMonth: 0,
+        newTeamsThisMonth: 0,
+        activeUsers: 0,
+        toolActivity: 0,
+        adminActivity: 0
+      })
+      setRecentActivity([])
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  const fetchRealtimeStats = async () => {
+    try {
+      console.log('fetchRealtimeStats開始')
+      
+      if (!user) {
+        console.error('ユーザーが認証されていません')
+        return
+      }
+      
+      console.log('🔍 [realtime] 認証されたユーザー:', {
+        uid: user.uid,
+        email: user.email,
+        emailVerified: user.emailVerified
+      })
+      
+      const idToken = await user.getIdToken()
+      if (!idToken) {
+        console.error('認証トークンの取得に失敗しました')
+        return
+      }
+      
+      console.log('認証トークン取得成功:', idToken.slice(0, 20) + '...')
+      
+      // トークンの内容を確認
+      try {
+        const tokenParts = idToken.split('.')
+        if (tokenParts.length === 3) {
+          // Firebase ID tokens use URL-safe base64 encoding
+          let base64Payload = tokenParts[1].replace(/-/g, '+').replace(/_/g, '/')
+          // Add padding if necessary
+          while (base64Payload.length % 4) {
+            base64Payload += '='
+          }
+          const payload = JSON.parse(atob(base64Payload))
+          console.log('🔍 [realtime] トークンペイロード:', {
+            uid: payload.uid,
+            email: payload.email,
+            role: payload.role,
+            admin: payload.admin,
+            isAdmin: payload.isAdmin,
+            customClaims: payload,
+            exp: new Date(payload.exp * 1000).toISOString()
+          })
+        }
+      } catch (e) {
+        console.log('🔍 [realtime] トークンパースエラー:', e)
+      }
+      
+      const response = await fetch('/api/admin/dashboard/realtime', {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${idToken}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      
+      console.log('fetchRealtimeStats response:', {
+        status: response.status,
+        ok: response.ok,
+        statusText: response.statusText
+      })
+      
+      if (!response.ok) {
+        const errorText = await response.text()
+        console.error('fetchRealtimeStats response not ok:', {
+          status: response.status,
+          statusText: response.statusText,
+          errorText: errorText
+        })
+        throw new Error(`Failed to fetch realtime stats: ${response.status} ${response.statusText}`)
+      }
+      
+      const data = await response.json()
+      console.log('fetchRealtimeStats data:', data)
+      
+      if (data.success) {
+        setRealtimeStats(data.data)
+      } else {
+        console.error('API response not successful:', data.error)
+        throw new Error(data.error || 'API response not successful')
+      }
+    } catch (error) {
+      console.error('Error fetching realtime stats:', error)
+      // エラー時はデフォルト値を設定
+      setRealtimeStats({
+        activeUsers: { current: 0, trend: 'down', change: 0 },
+        systemLoad: { cpu: 0, memory: 0, disk: 0, status: 'normal' },
+        errorRate: { current: '0.00', trend: 'down', change: '0.00' },
+        responseTime: { average: 0, p95: 0, status: 'fast' },
+        lastUpdated: new Date().toISOString()
+      })
+    }
+  }
+
+  const fetchChartData = async () => {
+    try {
+      console.log('fetchChartData開始')
+      
+      if (!user) {
+        console.error('ユーザーが認証されていません')
+        return
+      }
+      
+      const idToken = await user.getIdToken()
+      if (!idToken) {
+        console.error('認証トークンの取得に失敗しました')
+        return
+      }
+      
+      const response = await fetch('/api/admin/dashboard/charts', {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${idToken}`,
+          'Content-Type': 'application/json'
+        }
+      })
+      
+      console.log('fetchChartData response:', {
+        status: response.status,
+        ok: response.ok,
+        statusText: response.statusText
+      })
+      
+      if (!response.ok) {
+        const errorText = await response.text()
+        console.error('fetchChartData response not ok:', {
+          status: response.status,
+          statusText: response.statusText,
+          errorText: errorText
+        })
+        throw new Error(`Failed to fetch chart data: ${response.status} ${response.statusText}`)
+      }
+      
+      const data = await response.json()
+      console.log('fetchChartData data:', data)
+      
+      if (data.success) {
+        setChartData(data.data)
+      } else {
+        console.error('API response not successful:', data.error)
+        throw new Error(data.error || 'API response not successful')
+      }
+    } catch (error) {
+      console.error('Error fetching chart data:', error)
+      // エラー時はデフォルト値を設定
+      setChartData({
+        userGrowth: [],
+        activity: [],
+        usage: { database: 0, storage: 0, bandwidth: 0, cache: 0 },
+        performance: [],
+        lastUpdated: new Date().toISOString()
+      })
+    }
+  }
+
+  const fetchAlertData = async () => {
+    try {
+      const idToken = await user?.getIdToken()
+      const response = await fetch('/api/admin/dashboard/alerts', {
+        headers: {
+          'Authorization': `Bearer ${idToken}`
+        }
+      })
+      if (!response.ok) throw new Error('Failed to fetch alert data')
+      
+      const data = await response.json()
+      setAlertData(data.data)
+    } catch (error) {
+      console.error('Error fetching alert data:', error)
+    }
+  }
+
+  const fetchHealthData = async () => {
+    try {
+      const idToken = await user?.getIdToken()
+      const response = await fetch('/api/admin/dashboard/health', {
+        headers: {
+          'Authorization': `Bearer ${idToken}`
+        }
+      })
+      if (!response.ok) throw new Error('Failed to fetch health data')
+      
+      const data = await response.json()
+      setHealthData(data.data)
+    } catch (error) {
+      console.error('Error fetching health data:', error)
+    }
+  }
+
+  const fetchEventsData = async () => {
+    try {
+      const idToken = await user?.getIdToken()
+      const response = await fetch('/api/admin/dashboard/events', {
+        headers: {
+          'Authorization': `Bearer ${idToken}`
+        }
+      })
+      if (!response.ok) throw new Error('Failed to fetch events data')
+      
+      const data = await response.json()
+      setEventsData(data.data)
+    } catch (error) {
+      console.error('Error fetching events data:', error)
+    }
+  }
+
+  const fetchPerformanceData = async () => {
+    try {
+      const idToken = await user?.getIdToken()
+      const response = await fetch('/api/admin/dashboard/performance', {
+        headers: {
+          'Authorization': `Bearer ${idToken}`
+        }
+      })
+      if (!response.ok) throw new Error('Failed to fetch performance data')
+      
+      const data = await response.json()
+      setPerformanceData(data.data)
+    } catch (error) {
+      console.error('Error fetching performance data:', error)
+    }
+  }
+
+  return (
+    <ProtectedRoute>
+      <AdminLayout title="ダッシュボード">
+        {/* ヘッダー */}
+        <div className="mb-8">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="text-xl font-bold bg-gradient-to-r from-red-600 via-rose-600 to-pink-600 dark:from-red-400 dark:via-rose-400 dark:to-pink-400 bg-clip-text text-transparent">
+                ダッシュボード
+              </h1>
+              <p className="mt-3 text-sm text-gray-600 dark:text-gray-300 font-medium">
+                システムの概要と統計情報を確認できます
+              </p>
+            </div>
+            <div className="flex items-center space-x-4">
+              <div className="text-right">
+                <p className="text-sm text-gray-500 dark:text-gray-400 font-medium">
+                  最終更新
+                </p>
+                <p className="text-lg font-semibold text-gray-700 dark:text-gray-300">
+                  {lastUpdated ? lastUpdated.toLocaleTimeString() : '--:--:--'}
+                </p>
+              </div>
+              <button 
+                onClick={fetchDashboardData}
+                disabled={loading}
+                className="group inline-flex items-center px-6 py-3 border border-transparent text-sm font-semibold rounded-xl text-white bg-gradient-to-r from-red-600 to-rose-600 hover:from-red-700 hover:to-rose-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition-all duration-300 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg hover:shadow-xl hover:scale-105"
+              >
+                <svg className={`h-5 w-5 mr-2 transition-transform duration-300 ${loading ? 'animate-spin' : 'group-hover:rotate-180'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                </svg>
+                {loading ? '更新中...' : '更新'}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* 統計カード */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+          <div className="group bg-gradient-to-br from-white via-red-50 to-rose-50 dark:from-gray-800 dark:via-red-900/20 dark:to-rose-900/20 backdrop-blur-xl rounded-2xl shadow-xl border border-red-200/50 dark:border-red-700/50 p-6 hover:shadow-2xl hover:scale-105 transition-all duration-300 relative overflow-hidden">
+            {/* 背景装飾 */}
+            <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-red-400/10 to-rose-400/10 rounded-full blur-xl"></div>
+            <div className="relative z-10">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-red-500 to-rose-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">総ユーザー数</p>
+                  <p className="text-3xl font-bold bg-gradient-to-r from-red-600 to-rose-600 dark:from-red-400 dark:to-rose-400 bg-clip-text text-transparent">
+                    {loading ? '...' : stats?.totalUsers.toLocaleString() || '0'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400">
+                  <svg className="h-3 w-3 mr-1" fill="currentColor" viewBox="0 0 20 20">
+                    <path fillRule="evenodd" d="M5.293 9.707a1 1 0 010-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L6.707 9.707a1 1 0 01-1.414 0z" clipRule="evenodd" />
+                  </svg>
+                  +{stats?.newUsersThisMonth || 0}
+                </span>
+                <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">今月の新規</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="group bg-gradient-to-br from-white via-orange-50 to-red-50 dark:from-gray-800 dark:via-orange-900/20 dark:to-red-900/20 backdrop-blur-xl rounded-2xl shadow-xl border border-orange-200/50 dark:border-orange-700/50 p-6 hover:shadow-2xl hover:scale-105 transition-all duration-300 relative overflow-hidden">
+            {/* 背景装飾 */}
+            <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-orange-400/10 to-red-400/10 rounded-full blur-xl"></div>
+            <div className="relative z-10">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-orange-500 to-red-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">総チーム数</p>
+                  <p className="text-3xl font-bold bg-gradient-to-r from-orange-600 to-red-600 dark:from-orange-400 dark:to-red-400 bg-clip-text text-transparent">
+                    {loading ? '...' : stats?.totalTeams.toLocaleString() || '0'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400">
+                  <svg className="h-3 w-3 mr-1" fill="currentColor" viewBox="0 0 20 20">
+                    <path fillRule="evenodd" d="M5.293 9.707a1 1 0 010-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L6.707 9.707a1 1 0 01-1.414 0z" clipRule="evenodd" />
+                  </svg>
+                  +{stats?.newTeamsThisMonth || 0}
+                </span>
+                <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">今月の新規</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="group bg-gradient-to-br from-white via-pink-50 to-rose-50 dark:from-gray-800 dark:via-pink-900/20 dark:to-rose-900/20 backdrop-blur-xl rounded-2xl shadow-xl border border-pink-200/50 dark:border-pink-700/50 p-6 hover:shadow-2xl hover:scale-105 transition-all duration-300 relative overflow-hidden">
+            {/* 背景装飾 */}
+            <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-pink-400/10 to-rose-400/10 rounded-full blur-xl"></div>
+            <div className="relative z-10">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-pink-500 to-rose-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">アクティブユーザー</p>
+                  <p className="text-3xl font-bold bg-gradient-to-r from-pink-600 to-rose-600 dark:from-pink-400 dark:to-rose-400 bg-clip-text text-transparent">
+                    {loading ? '...' : stats?.activeUsers.toLocaleString() || '0'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-pink-600 dark:text-pink-400 font-medium">過去30日以内に操作</span>
+                <div className="w-2 h-2 bg-pink-500 rounded-full animate-pulse"></div>
+              </div>
+            </div>
+          </div>
+
+          <div className="group bg-gradient-to-br from-white via-rose-50 to-red-50 dark:from-gray-800 dark:via-rose-900/20 dark:to-red-900/20 backdrop-blur-xl rounded-2xl shadow-xl border border-rose-200/50 dark:border-rose-700/50 p-6 hover:shadow-2xl hover:scale-105 transition-all duration-300 relative overflow-hidden">
+            {/* 背景装飾 */}
+            <div className="absolute top-0 right-0 w-20 h-20 bg-gradient-to-br from-rose-400/10 to-red-400/10 rounded-full blur-xl"></div>
+            <div className="relative z-10">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-rose-500 to-red-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">システムアクティビティ</p>
+                  <p className="text-3xl font-bold bg-gradient-to-r from-rose-600 to-red-600 dark:from-rose-400 dark:to-red-400 bg-clip-text text-transparent">
+                    {loading ? '...' : (stats?.toolActivity || 0) + (stats?.adminActivity || 0)}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm text-rose-600 dark:text-rose-400 font-medium">最近100件</span>
+                <div className="w-2 h-2 bg-rose-500 rounded-full animate-pulse"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* リアルタイム統計 */}
+        <div className="mb-8">
+          <div className="flex items-center mb-6">
+            <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+              <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white ml-3">リアルタイム統計</h2>
+            <div className="ml-auto flex items-center space-x-2">
+              <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+              <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">ライブ更新中</span>
+            </div>
+          </div>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            {/* アクティブユーザー */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-red-500 to-rose-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.5 2.5 0 11-5 0 2.5 2.5 0 015 0z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">現在のアクティブユーザー</p>
+                  <p className="text-3xl font-bold text-red-600 dark:text-red-400">
+                    {realtimeStats?.activeUsers.current || '--'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center">
+                  <svg className={`h-4 w-4 mr-1 ${realtimeStats?.activeUsers.trend === 'up' ? 'text-red-500' : 'text-gray-400'}`} fill="currentColor" viewBox="0 0 20 20">
+                    <path fillRule="evenodd" d="M5.293 9.707a1 1 0 010-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L6.707 9.707a1 1 0 01-1.414 0z" clipRule="evenodd" />
+                  </svg>
+                  <span className="text-sm text-gray-600 dark:text-gray-400">
+                    {realtimeStats?.activeUsers.trend === 'up' ? '+' : '-'}{realtimeStats?.activeUsers.change || 0}
+                  </span>
+                </div>
+                <span className="text-xs text-gray-500 dark:text-gray-400 font-medium">過去5分</span>
+              </div>
+            </div>
+
+            {/* システム負荷 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-orange-500 to-red-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">システム負荷</p>
+                  <p className={`text-2xl font-bold ${
+                    realtimeStats?.systemLoad.status === 'normal' ? 'text-green-600 dark:text-green-400' :
+                    realtimeStats?.systemLoad.status === 'warning' ? 'text-orange-600 dark:text-orange-400' :
+                    'text-red-600 dark:text-red-400'
+                  }`}>
+                    {realtimeStats?.systemLoad.cpu || '--'}%
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600 dark:text-gray-400">CPU</span>
+                  <span className="text-gray-900 dark:text-white font-medium">{realtimeStats?.systemLoad.cpu || '--'}%</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600 dark:text-gray-400">メモリ</span>
+                  <span className="text-gray-900 dark:text-white font-medium">{realtimeStats?.systemLoad.memory || '--'}%</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600 dark:text-gray-400">ディスク</span>
+                  <span className="text-gray-900 dark:text-white font-medium">{realtimeStats?.systemLoad.disk || '--'}%</span>
+                </div>
+              </div>
+            </div>
+
+            {/* エラー率 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-pink-500 to-rose-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">エラー率</p>
+                  <p className="text-3xl font-bold text-pink-600 dark:text-pink-400">
+                    {realtimeStats?.errorRate.current || '--'}%
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between">
+                <div className="flex items-center">
+                  <svg className={`h-4 w-4 mr-1 ${realtimeStats?.errorRate.trend === 'up' ? 'text-red-500' : 'text-green-500'}`} fill="currentColor" viewBox="0 0 20 20">
+                    <path fillRule="evenodd" d="M5.293 9.707a1 1 0 010-1.414l4-4a1 1 0 011.414 0l4 4a1 1 0 01-1.414 1.414L11 7.414V15a1 1 0 11-2 0V7.414L6.707 9.707a1 1 0 01-1.414 0z" clipRule="evenodd" />
+                  </svg>
+                  <span className="text-sm text-gray-600 dark:text-gray-400">
+                    {realtimeStats?.errorRate.trend === 'up' ? '+' : '-'}{realtimeStats?.errorRate.change || '0'}%
+                  </span>
+                </div>
+                <span className="text-xs text-gray-500 dark:text-gray-400 font-medium">過去1時間</span>
+              </div>
+            </div>
+
+            {/* 応答時間 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-4">
+                <div className="p-3 bg-gradient-to-br from-rose-500 to-red-600 rounded-xl shadow-lg">
+                  <svg className="h-6 w-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-semibold text-gray-600 dark:text-gray-400">平均応答時間</p>
+                  <p className={`text-2xl font-bold ${
+                    realtimeStats?.responseTime.status === 'fast' ? 'text-green-600 dark:text-green-400' :
+                    realtimeStats?.responseTime.status === 'normal' ? 'text-orange-600 dark:text-orange-400' :
+                    'text-red-600 dark:text-red-400'
+                  }`}>
+                    {realtimeStats?.responseTime.average || '--'}ms
+                  </p>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600 dark:text-gray-400">平均</span>
+                  <span className="text-gray-900 dark:text-white font-medium">{realtimeStats?.responseTime.average || '--'}ms</span>
+                </div>
+                <div className="flex justify-between text-sm">
+                  <span className="text-gray-600 dark:text-gray-400">P95</span>
+                  <span className="text-gray-900 dark:text-white font-medium">{realtimeStats?.responseTime.p95 || '--'}ms</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* チャート・グラフセクション */}
+        <div className="mb-8">
+          <div className="flex items-center mb-6">
+            <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+              <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white ml-3">チャート・グラフ</h2>
+          </div>
+          
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+            {/* ユーザー成長の推移グラフ */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">ユーザー成長の推移</h3>
+                <div className="flex space-x-2">
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-red-500 rounded-full mr-2"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">ユーザー</span>
+                  </div>
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-orange-500 rounded-full mr-2"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">チーム</span>
+                  </div>
+                </div>
+              </div>
+              <div className="h-64 flex items-end justify-between space-x-1">
+                {chartData?.userGrowth?.map((item, index) => (
+                  <div key={index} className="flex flex-col items-center space-y-2 flex-1">
+                    <div className="flex flex-col space-y-1 w-full">
+                      <div 
+                        className="bg-gradient-to-t from-red-500 to-rose-500 rounded-t"
+                        style={{ height: `${(item.users / Math.max(...(chartData?.userGrowth?.map(d => d.users) || [1]))) * 200}px` }}
+                      ></div>
+                      <div 
+                        className="bg-gradient-to-t from-orange-500 to-red-500 rounded-b"
+                        style={{ height: `${(item.teams / Math.max(...(chartData?.userGrowth?.map(d => d.teams) || [1]))) * 100}px` }}
+                      ></div>
+                    </div>
+                    <span className="text-xs text-gray-500 dark:text-gray-400 font-medium transform -rotate-45 origin-left">
+                      {item.month}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* アクティビティの時系列チャート */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">アクティビティ推移</h3>
+                <div className="flex space-x-2">
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-red-500 rounded-full mr-2"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">ツール</span>
+                  </div>
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-pink-500 rounded-full mr-2"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">管理</span>
+                  </div>
+                </div>
+              </div>
+              <div className="h-64 flex items-end justify-between space-x-1">
+                {chartData?.activity?.map((item, index) => (
+                  <div key={index} className="flex flex-col items-center space-y-2 flex-1">
+                    <div className="flex space-x-1 w-full">
+                      <div 
+                        className="bg-gradient-to-t from-red-500 to-rose-500 rounded-t"
+                        style={{ height: `${(item.toolActivity / Math.max(...(chartData?.activity?.map(d => d.toolActivity) || [1]))) * 200}px`, width: '50%' }}
+                      ></div>
+                      <div 
+                        className="bg-gradient-to-t from-pink-500 to-rose-500 rounded-t"
+                        style={{ height: `${(item.adminActivity / Math.max(...(chartData?.activity?.map(d => d.adminActivity) || [1]))) * 200}px`, width: '50%' }}
+                      ></div>
+                    </div>
+                    <span className="text-xs text-gray-500 dark:text-gray-400 font-medium">
+                      {item.date}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* システム使用率の円グラフ */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-6">システム使用率</h3>
+              <div className="flex items-center justify-center">
+                <div className="relative w-48 h-48">
+                  {/* 円グラフの背景 */}
+                  <svg className="w-48 h-48 transform -rotate-90" viewBox="0 0 100 100">
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="40"
+                      fill="none"
+                      stroke="#e5e7eb"
+                      strokeWidth="8"
+                    />
+                    {/* データベース */}
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="40"
+                      fill="none"
+                      stroke="#ef4444"
+                      strokeWidth="8"
+                      strokeDasharray={`${(chartData?.usage?.database || 0) * 2.51} 251`}
+                      strokeDashoffset="0"
+                    />
+                    {/* ストレージ */}
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="40"
+                      fill="none"
+                      stroke="#f97316"
+                      strokeWidth="8"
+                      strokeDasharray={`${(chartData?.usage?.storage || 0) * 2.51} 251`}
+                      strokeDashoffset={`-${(chartData?.usage?.database || 0) * 2.51}`}
+                    />
+                    {/* 帯域幅 */}
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="40"
+                      fill="none"
+                      stroke="#ec4899"
+                      strokeWidth="8"
+                      strokeDasharray={`${(chartData?.usage?.bandwidth || 0) * 2.51} 251`}
+                      strokeDashoffset={`-${(chartData?.usage?.database || 0) * 2.51 + (chartData?.usage?.storage || 0) * 2.51}`}
+                    />
+                    {/* キャッシュ */}
+                    <circle
+                      cx="50"
+                      cy="50"
+                      r="40"
+                      fill="none"
+                      stroke="#f43f5e"
+                      strokeWidth="8"
+                      strokeDasharray={`${(chartData?.usage?.cache || 0) * 2.51} 251`}
+                      strokeDashoffset={`-${(chartData?.usage?.database || 0) * 2.51 + (chartData?.usage?.storage || 0) * 2.51 + (chartData?.usage?.bandwidth || 0) * 2.51}`}
+                    />
+                  </svg>
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <div className="text-center">
+                      <div className="text-2xl font-bold text-gray-900 dark:text-white">
+                        {chartData?.usage?.database || 0}%
+                      </div>
+                      <div className="text-sm text-gray-500 dark:text-gray-400">データベース</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="mt-6 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-red-500 rounded-full mr-3"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">データベース</span>
+                  </div>
+                  <span className="text-sm font-semibold text-gray-900 dark:text-white">{chartData?.usage?.database || 0}%</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-orange-500 rounded-full mr-3"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">ストレージ</span>
+                  </div>
+                  <span className="text-sm font-semibold text-gray-900 dark:text-white">{chartData?.usage?.storage || 0}%</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-pink-500 rounded-full mr-3"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">帯域幅</span>
+                  </div>
+                  <span className="text-sm font-semibold text-gray-900 dark:text-white">{chartData?.usage?.bandwidth || 0}%</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center">
+                    <div className="w-3 h-3 bg-rose-500 rounded-full mr-3"></div>
+                    <span className="text-sm text-gray-600 dark:text-gray-400">キャッシュ</span>
+                  </div>
+                  <span className="text-sm font-semibold text-gray-900 dark:text-white">{chartData?.usage?.cache || 0}%</span>
+                </div>
+              </div>
+            </div>
+
+            {/* パフォーマンス指標 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-6">パフォーマンス指標</h3>
+              <div className="space-y-6">
+                {/* 応答時間 */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm font-semibold text-gray-600 dark:text-gray-400">応答時間</span>
+                    <span className="text-sm font-bold text-gray-900 dark:text-white">
+                      {chartData?.performance[chartData.performance.length - 1]?.responseTime || 0}ms
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div 
+                      className="bg-gradient-to-r from-red-500 to-rose-500 h-2 rounded-full"
+                      style={{ width: `${Math.min((chartData?.performance[chartData.performance.length - 1]?.responseTime || 0) / 300 * 100, 100)}%` }}
+                    ></div>
+                  </div>
+                </div>
+
+                {/* 稼働率 */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm font-semibold text-gray-600 dark:text-gray-400">稼働率</span>
+                    <span className="text-sm font-bold text-gray-900 dark:text-white">
+                      {chartData?.performance?.[chartData?.performance?.length - 1]?.uptime?.toFixed(2) || 0}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div 
+                      className="bg-gradient-to-r from-orange-500 to-red-500 h-2 rounded-full"
+                      style={{ width: `${chartData?.performance[chartData.performance.length - 1]?.uptime || 0}%` }}
+                    ></div>
+                  </div>
+                </div>
+
+                {/* エラー数 */}
+                <div>
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="text-sm font-semibold text-gray-600 dark:text-gray-400">エラー数</span>
+                    <span className="text-sm font-bold text-gray-900 dark:text-white">
+                      {chartData?.performance[chartData.performance.length - 1]?.errors || 0}
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div 
+                      className="bg-gradient-to-r from-pink-500 to-rose-500 h-2 rounded-full"
+                      style={{ width: `${Math.min((chartData?.performance[chartData.performance.length - 1]?.errors || 0) / 10 * 100, 100)}%` }}
+                    ></div>
+                  </div>
+                </div>
+
+                {/* 週間推移 */}
+                <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
+                  <h4 className="text-sm font-semibold text-gray-600 dark:text-gray-400 mb-3">週間推移</h4>
+                  <div className="flex items-end justify-between space-x-1">
+                    {chartData?.performance?.map((item, index) => (
+                      <div key={index} className="flex flex-col items-center space-y-1 flex-1">
+                        <div 
+                          className="bg-gradient-to-t from-red-500 to-rose-500 rounded-t w-full"
+                          style={{ height: `${(item.responseTime / Math.max(...(chartData?.performance?.map(d => d.responseTime) || [1]))) * 40}px` }}
+                        ></div>
+                        <span className="text-xs text-gray-500 dark:text-gray-400">
+                          {item.date}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* アラート・通知セクション */}
+        <div className="mb-8">
+          <div className="flex items-center mb-6">
+            <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+              <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 17h5l-5 5v-5zM12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white ml-3">アラート・通知</h2>
+            <div className="ml-auto flex items-center space-x-4">
+              <div className="flex items-center space-x-2">
+                <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">
+                  {alertData?.systemAlerts?.filter(alert => alert.status === 'active').length || 0}件のアクティブアラート
+                </span>
+              </div>
+              <div className="flex items-center space-x-2">
+                <div className="w-2 h-2 bg-orange-500 rounded-full"></div>
+                <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">
+                  {alertData?.pendingTasks?.filter(task => task.status === 'pending').length || 0}件の未処理タスク
+                </span>
+              </div>
+            </div>
+          </div>
+          
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            {/* システムアラート */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">システムアラート</h3>
+                <div className="flex items-center space-x-2">
+                  <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                  <span className="text-sm text-gray-500 dark:text-gray-400">リアルタイム</span>
+                </div>
+              </div>
+              <div className="space-y-4">
+                {alertData?.systemAlerts?.slice(0, 3).map((alert) => (
+                  <div key={alert.id} className={`p-4 rounded-xl border-l-4 ${
+                    alert.type === 'error' ? 'bg-red-50 dark:bg-red-900/20 border-red-500' :
+                    alert.type === 'warning' ? 'bg-orange-50 dark:bg-orange-900/20 border-orange-500' :
+                    alert.type === 'info' ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-500' :
+                    'bg-green-50 dark:bg-green-900/20 border-green-500'
+                  }`}>
+                    <div className="flex items-start justify-between">
+                      <div className="flex-1">
+                        <h4 className="text-sm font-semibold text-gray-900 dark:text-white mb-1">
+                          {alert.title}
+                        </h4>
+                        <p className="text-xs text-gray-600 dark:text-gray-400 mb-2">
+                          {alert.message}
+                        </p>
+                        <div className="flex items-center space-x-2">
+                          <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
+                            alert.severity === 'critical' ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400' :
+                            alert.severity === 'high' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400' :
+                            alert.severity === 'medium' ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400' :
+                            'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400'
+                          }`}>
+                            {alert.severity}
+                          </span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            {new Date(alert.timestamp).toLocaleString()}
+                          </span>
+                        </div>
+                      </div>
+                      <div className={`w-2 h-2 rounded-full ${
+                        alert.status === 'active' ? 'bg-red-500 animate-pulse' :
+                        alert.status === 'resolved' ? 'bg-green-500' :
+                        'bg-gray-400'
+                      }`}></div>
+                    </div>
+                  </div>
+                ))}
+                {(!alertData?.systemAlerts || alertData?.systemAlerts?.length === 0) && (
+                  <div className="text-center py-8">
+                    <div className="w-12 h-12 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center mx-auto mb-3">
+                      <svg className="h-6 w-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">アラートはありません</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* 未処理のタスク通知 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">未処理タスク</h3>
+                <div className="flex items-center space-x-2">
+                  <div className="w-2 h-2 bg-orange-500 rounded-full"></div>
+                  <span className="text-sm text-gray-500 dark:text-gray-400">優先度順</span>
+                </div>
+              </div>
+              <div className="space-y-4">
+                {alertData?.pendingTasks?.slice(0, 3).map((task) => (
+                  <div key={task.id} className="p-4 bg-gradient-to-r from-orange-50 to-red-50 dark:from-orange-900/20 dark:to-red-900/20 rounded-xl border border-orange-200 dark:border-orange-700/50">
+                    <div className="flex items-start justify-between mb-2">
+                      <h4 className="text-sm font-semibold text-gray-900 dark:text-white">
+                        {task.title}
+                      </h4>
+                      <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
+                        task.priority === 'critical' ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400' :
+                        task.priority === 'high' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400' :
+                        task.priority === 'medium' ? 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400' :
+                        'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400'
+                      }`}>
+                        {task.priority}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400 mb-3">
+                      {task.description}
+                    </p>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        期限: {new Date(task.dueDate).toLocaleDateString()}
+                      </span>
+                      <button className="text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 font-medium">
+                        詳細を見る
+                      </button>
+                    </div>
+                  </div>
+                ))}
+                {(!alertData?.pendingTasks || alertData?.pendingTasks?.length === 0) && (
+                  <div className="text-center py-8">
+                    <div className="w-12 h-12 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center mx-auto mb-3">
+                      <svg className="h-6 w-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                      </svg>
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">未処理のタスクはありません</p>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* システムメンテナンス予定 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">メンテナンス予定</h3>
+                <div className="flex items-center space-x-2">
+                  <div className="w-2 h-2 bg-pink-500 rounded-full"></div>
+                  <span className="text-sm text-gray-500 dark:text-gray-400">スケジュール</span>
+                </div>
+              </div>
+              <div className="space-y-4">
+                {alertData?.maintenanceSchedule?.slice(0, 2).map((maintenance) => (
+                  <div key={maintenance.id} className="p-4 bg-gradient-to-r from-pink-50 to-rose-50 dark:from-pink-900/20 dark:to-rose-900/20 rounded-xl border border-pink-200 dark:border-pink-700/50">
+                    <div className="flex items-start justify-between mb-2">
+                      <h4 className="text-sm font-semibold text-gray-900 dark:text-white">
+                        {maintenance.title}
+                      </h4>
+                      <span className={`inline-flex items-center px-2 py-1 rounded-full text-xs font-medium ${
+                        maintenance.type === 'emergency' ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400' :
+                        maintenance.type === 'scheduled' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400' :
+                        'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400'
+                      }`}>
+                        {maintenance.type}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-600 dark:text-gray-400 mb-3">
+                      {maintenance.description}
+                    </p>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {new Date(maintenance.scheduledDate).toLocaleDateString()}
+                      </span>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {maintenance.duration}分
+                      </span>
+                    </div>
+                  </div>
+                ))}
+                {(!alertData?.maintenanceSchedule || alertData?.maintenanceSchedule?.length === 0) && (
+                  <div className="text-center py-8">
+                    <div className="w-12 h-12 bg-gray-100 dark:bg-gray-700 rounded-full flex items-center justify-center mx-auto mb-3">
+                      <svg className="h-6 w-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                    </div>
+                    <p className="text-sm text-gray-500 dark:text-gray-400">メンテナンス予定はありません</p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 緊急通知 */}
+          {alertData?.urgentNotifications && alertData?.urgentNotifications?.length > 0 && (
+            <div className="mt-6">
+              <div className="bg-gradient-to-r from-red-50 to-rose-50 dark:from-red-900/20 dark:to-rose-900/20 border-2 border-red-200 dark:border-red-700/50 rounded-2xl p-6">
+                <div className="flex items-center mb-4">
+                  <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+                    <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
+                    </svg>
+                  </div>
+                  <h3 className="text-lg font-bold text-red-800 dark:text-red-400 ml-3">緊急通知</h3>
+                  <div className="ml-auto">
+                    <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  {alertData.urgentNotifications.map((notification) => (
+                    <div key={notification.id} className="p-4 bg-white/80 dark:bg-gray-800/80 rounded-xl border border-red-200 dark:border-red-700/50">
+                      <div className="flex items-start justify-between">
+                        <div className="flex-1">
+                          <h4 className="text-sm font-semibold text-red-800 dark:text-red-400 mb-1">
+                            {notification.title}
+                          </h4>
+                          <p className="text-xs text-red-700 dark:text-red-300 mb-2">
+                            {notification.message}
+                          </p>
+                          <div className="flex items-center space-x-2">
+                            <span className="text-xs text-red-600 dark:text-red-400">
+                              {new Date(notification.timestamp).toLocaleString()}
+                            </span>
+                            {notification.actionRequired && (
+                              <span className="inline-flex items-center px-2 py-1 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400">
+                                要対応
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <button className="text-xs text-red-600 dark:text-red-400 hover:text-red-700 dark:hover:text-red-300 font-medium">
+                          対応する
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* システムヘルスモニター */}
+        <div className="mb-8">
+          <div className="flex items-center mb-6">
+            <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+              <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white ml-3">システムヘルスモニター</h2>
+            <div className="ml-auto flex items-center space-x-4">
+              <div className="flex items-center space-x-2">
+                <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">リアルタイム監視</span>
+              </div>
+              <div className="text-sm text-gray-500 dark:text-gray-400">
+                最終更新: {healthData?.lastUpdated ? new Date(healthData.lastUpdated).toLocaleTimeString() : '--:--:--'}
+              </div>
+            </div>
+          </div>
+          
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 mb-6">
+            {/* データベース接続状況 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">データベース</h3>
+                <div className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  healthData?.database?.status === 'healthy' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                  healthData?.database?.status === 'warning' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400' :
+                  'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                }`}>
+                  {healthData?.database?.status || 'unknown'}
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">接続数</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.database?.connectionCount || '--'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">応答時間</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.database?.responseTime || '--'}ms
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">稼働率</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.database?.uptime?.toFixed(2) || '--'}%
+                  </span>
+                </div>
+                <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-sm text-gray-600 dark:text-gray-400">使用容量</span>
+                    <span className="text-sm font-semibold text-gray-900 dark:text-white">
+                      {healthData?.database?.size?.used || '--'}GB / {healthData?.database?.size?.total || '--'}GB
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div 
+                      className="bg-gradient-to-r from-red-500 to-rose-500 h-2 rounded-full"
+                      style={{ width: `${healthData?.database?.size?.percentage || 0}%` }}
+                    ></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* API応答時間 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">API応答時間</h3>
+                <div className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  healthData?.api?.status === 'healthy' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                  healthData?.api?.status === 'warning' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400' :
+                  'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                }`}>
+                  {healthData?.api?.status || 'unknown'}
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">平均応答時間</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.api?.averageResponseTime || '--'}ms
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">P95応答時間</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.api?.p95ResponseTime || '--'}ms
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">成功率</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.api?.successRate?.toFixed(2) || '--'}%
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">リクエスト/分</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.api?.requestsPerMinute || '--'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* ストレージ使用量 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">ストレージ</h3>
+                <div className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  healthData?.storage?.status === 'healthy' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                  healthData?.storage?.status === 'warning' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400' :
+                  'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                }`}>
+                  {healthData?.storage?.status || 'unknown'}
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">使用容量</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {healthData?.storage?.total?.used || '--'}GB / {healthData?.storage?.total?.size || '--'}GB
+                  </span>
+                </div>
+                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2 mb-4">
+                  <div 
+                    className="bg-gradient-to-r from-orange-500 to-red-500 h-2 rounded-full"
+                    style={{ width: `${healthData?.storage?.total?.percentage || 0}%` }}
+                  ></div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex justify-between text-xs">
+                    <span className="text-gray-600 dark:text-gray-400">データベース</span>
+                    <span className="text-gray-900 dark:text-white">{healthData?.storage?.breakdown?.database || '--'}GB</span>
+                  </div>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-gray-600 dark:text-gray-400">ログ</span>
+                    <span className="text-gray-900 dark:text-white">{healthData?.storage?.breakdown?.logs || '--'}GB</span>
+                  </div>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-gray-600 dark:text-gray-400">バックアップ</span>
+                    <span className="text-gray-900 dark:text-white">{healthData?.storage?.breakdown?.backups || '--'}GB</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* システムリソース */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-6">システムリソース</h3>
+              <div className="space-y-6">
+                {/* CPU */}
+                <div>
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-sm font-semibold text-gray-600 dark:text-gray-400">CPU使用率</span>
+                    <span className="text-sm font-bold text-gray-900 dark:text-white">
+                      {healthData?.system?.cpu?.usage || '--'}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div 
+                      className="bg-gradient-to-r from-red-500 to-rose-500 h-2 rounded-full"
+                      style={{ width: `${healthData?.system?.cpu?.usage || 0}%` }}
+                    ></div>
+                  </div>
+                  <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    <span>{healthData?.system?.cpu?.cores || '--'}コア</span>
+                    <span>{healthData?.system?.cpu?.temperature || '--'}°C</span>
+                  </div>
+                </div>
+
+                {/* メモリ */}
+                <div>
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-sm font-semibold text-gray-600 dark:text-gray-400">メモリ使用率</span>
+                    <span className="text-sm font-bold text-gray-900 dark:text-white">
+                      {healthData?.system?.memory?.usage || '--'}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div 
+                      className="bg-gradient-to-r from-orange-500 to-red-500 h-2 rounded-full"
+                      style={{ width: `${healthData?.system?.memory?.usage || 0}%` }}
+                    ></div>
+                  </div>
+                  <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    <span>{healthData?.system?.memory?.used || '--'}GB / {healthData?.system?.memory?.total || '--'}GB</span>
+                    <span>Swap: {healthData?.system?.memory?.swap?.usage || '--'}%</span>
+                  </div>
+                </div>
+
+                {/* ディスク */}
+                <div>
+                  <div className="flex justify-between items-center mb-2">
+                    <span className="text-sm font-semibold text-gray-600 dark:text-gray-400">ディスク使用率</span>
+                    <span className="text-sm font-bold text-gray-900 dark:text-white">
+                      {healthData?.system?.disk?.usage || '--'}%
+                    </span>
+                  </div>
+                  <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
+                    <div 
+                      className="bg-gradient-to-r from-pink-500 to-rose-500 h-2 rounded-full"
+                      style={{ width: `${healthData?.system.disk.usage || 0}%` }}
+                    ></div>
+                  </div>
+                  <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400 mt-1">
+                    <span>{healthData?.system.disk.used || '--'}GB / {healthData?.system.disk.total || '--'}GB</span>
+                    <span>{healthData?.system.disk.iops || '--'} IOPS</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* ネットワーク状況 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">ネットワーク</h3>
+                <div className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  healthData?.network.status === 'healthy' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                  healthData?.network.status === 'warning' ? 'bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400' :
+                  'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                }`}>
+                  {healthData?.network.status || 'unknown'}
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">帯域幅（受信）</span>
+                  <span className="text-sm font-bold text-gray-900 dark:text-white">
+                    {healthData?.network.bandwidth.incoming || '--'} Mbps
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">帯域幅（送信）</span>
+                  <span className="text-sm font-bold text-gray-900 dark:text-white">
+                    {healthData?.network.bandwidth.outgoing || '--'} Mbps
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">レイテンシ</span>
+                  <span className="text-sm font-bold text-gray-900 dark:text-white">
+                    {healthData?.network.latency.average || '--'}ms
+                  </span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">アクティブ接続</span>
+                  <span className="text-sm font-bold text-gray-900 dark:text-white">
+                    {healthData?.network.connections.active || '--'}
+                  </span>
+                </div>
+                <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
+                  <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
+                    <span>エラー: {healthData?.network.errors.dropped || '--'}</span>
+                    <span>再送: {healthData?.network.errors.retransmitted || '--'}</span>
+                    <span>チェックサム: {healthData?.network.errors.checksum || '--'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 最近の重要なイベント */}
+        <div className="mb-8">
+          <div className="flex items-center mb-6">
+            <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+              <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white ml-3">最近の重要なイベント</h2>
+            <div className="ml-auto flex items-center space-x-4">
+              <div className="flex items-center space-x-2">
+                <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">リアルタイム監視</span>
+              </div>
+              <div className="text-sm text-gray-500 dark:text-gray-400">
+                最終更新: {eventsData?.lastUpdated ? new Date(eventsData.lastUpdated).toLocaleTimeString() : '--:--:--'}
+              </div>
+            </div>
+          </div>
+
+          {/* イベントサマリー */}
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">総イベント数</p>
+                  <p className="text-2xl font-bold text-gray-900 dark:text-white">
+                    {eventsData?.summary?.totalEvents || '--'}
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">緊急イベント</p>
+                  <p className="text-2xl font-bold text-red-600 dark:text-red-400">
+                    {eventsData?.summary?.criticalEvents || '--'}
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-red-600 to-red-700 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L3.732 16.5c-.77.833.192 2.5 1.732 2.5z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">高優先度</p>
+                  <p className="text-2xl font-bold text-orange-600 dark:text-orange-400">
+                    {eventsData?.summary?.highEvents || '--'}
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-orange-500 to-red-500 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">未解決</p>
+                  <p className="text-2xl font-bold text-pink-600 dark:text-pink-400">
+                    {eventsData?.summary?.unresolvedEvents || '--'}
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-pink-500 to-rose-500 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* システムエラーログ */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">システムエラーログ</h3>
+                <div className="px-3 py-1 bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400 rounded-full text-xs font-medium">
+                  {eventsData?.systemErrors?.filter(e => !e.resolved).length || 0} 未解決
+                </div>
+              </div>
+              <div className="space-y-4 max-h-96 overflow-y-auto">
+                {eventsData?.systemErrors?.map((error) => (
+                  <div key={error.id} className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
+                    <div className="flex items-start justify-between mb-2">
+                      <div className="flex items-center space-x-2">
+                        <div className={`w-2 h-2 rounded-full ${
+                          error.severity === 'critical' ? 'bg-red-500' :
+                          error.severity === 'high' ? 'bg-orange-500' :
+                          error.severity === 'medium' ? 'bg-yellow-500' :
+                          'bg-green-500'
+                        }`}></div>
+                        <h4 className="font-semibold text-gray-900 dark:text-white text-sm">{error.title}</h4>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                          error.resolved ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                          'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400'
+                        }`}>
+                          {error.resolved ? '解決済み' : '未解決'}
+                        </span>
+                        <span className="text-xs text-gray-500 dark:text-gray-400">
+                          {new Date(error.timestamp).toLocaleTimeString()}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">{error.message}</p>
+                    <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+                      <span>ソース: {error.source}</span>
+                      <span>コード: {error.errorCode}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* セキュリティイベント */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">セキュリティイベント</h3>
+                <div className="px-3 py-1 bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400 rounded-full text-xs font-medium">
+                  {eventsData?.securityEvents?.length || 0} イベント
+                </div>
+              </div>
+              <div className="space-y-4 max-h-96 overflow-y-auto">
+                {eventsData?.securityEvents?.map((event) => (
+                  <div key={event.id} className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
+                    <div className="flex items-start justify-between mb-2">
+                      <div className="flex items-center space-x-2">
+                        <div className={`w-2 h-2 rounded-full ${
+                          event.severity === 'critical' ? 'bg-red-500' :
+                          event.severity === 'high' ? 'bg-orange-500' :
+                          event.severity === 'medium' ? 'bg-yellow-500' :
+                          'bg-green-500'
+                        }`}></div>
+                        <h4 className="font-semibold text-gray-900 dark:text-white text-sm">{event.title}</h4>
+                      </div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {new Date(event.timestamp).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">{event.message}</p>
+                    <div className="space-y-1 text-xs text-gray-500 dark:text-gray-400">
+                      <div className="flex justify-between">
+                        <span>IP: {event.ipAddress}</span>
+                        <span>場所: {event.location}</span>
+                      </div>
+                      {event.attempts && (
+                        <div className="flex justify-between">
+                          <span>試行回数: {event.attempts}</span>
+                          <span className={event.blocked ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}>
+                            {event.blocked ? 'ブロック済み' : '許可'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-6">
+            {/* 設定変更 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">設定変更</h3>
+                <div className="px-3 py-1 bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400 rounded-full text-xs font-medium">
+                  {eventsData?.configChanges?.length || 0} 変更
+                </div>
+              </div>
+              <div className="space-y-4 max-h-96 overflow-y-auto">
+                {eventsData?.configChanges?.map((change) => (
+                  <div key={change.id} className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
+                    <div className="flex items-start justify-between mb-2">
+                      <div className="flex items-center space-x-2">
+                        <div className={`w-2 h-2 rounded-full ${
+                          change.severity === 'critical' ? 'bg-red-500' :
+                          change.severity === 'high' ? 'bg-orange-500' :
+                          change.severity === 'medium' ? 'bg-yellow-500' :
+                          'bg-green-500'
+                        }`}></div>
+                        <h4 className="font-semibold text-gray-900 dark:text-white text-sm">{change.title}</h4>
+                      </div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400">
+                        {new Date(change.timestamp).toLocaleTimeString()}
+                      </span>
+                    </div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">{change.message}</p>
+                    <div className="space-y-2">
+                      {change.changes.map((c, idx) => (
+                        <div key={idx} className="text-xs bg-gray-100 dark:bg-gray-700 rounded p-2">
+                          <span className="font-medium">{c.key}:</span>
+                          <span className="text-red-600 dark:text-red-400 line-through ml-1">{c.oldValue}</span>
+                          <span className="text-green-600 dark:text-green-400 ml-1">→ {c.newValue}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400 mt-2">
+                      <span>変更者: {change.changedBy}</span>
+                      {change.requiresRestart && (
+                        <span className="px-2 py-1 bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400 rounded">
+                          再起動必要
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* メンテナンスイベント */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">メンテナンスイベント</h3>
+                <div className="px-3 py-1 bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400 rounded-full text-xs font-medium">
+                  {eventsData?.maintenanceEvents?.length || 0} イベント
+                </div>
+              </div>
+              <div className="space-y-4 max-h-96 overflow-y-auto">
+                {eventsData?.maintenanceEvents?.map((event) => (
+                  <div key={event.id} className="border border-gray-200 dark:border-gray-700 rounded-lg p-4 hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
+                    <div className="flex items-start justify-between mb-2">
+                      <div className="flex items-center space-x-2">
+                        <div className={`w-2 h-2 rounded-full ${
+                          event.severity === 'critical' ? 'bg-red-500' :
+                          event.severity === 'high' ? 'bg-orange-500' :
+                          event.severity === 'medium' ? 'bg-yellow-500' :
+                          'bg-green-500'
+                        }`}></div>
+                        <h4 className="font-semibold text-gray-900 dark:text-white text-sm">{event.title}</h4>
+                      </div>
+                      <div className="flex items-center space-x-2">
+                        <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+                          event.status === 'completed' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                          event.status === 'in_progress' ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400' :
+                          event.status === 'failed' ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400' :
+                          'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400'
+                        }`}>
+                          {event.status === 'completed' ? '完了' :
+                           event.status === 'in_progress' ? '実行中' :
+                           event.status === 'failed' ? '失敗' : '予定'}
+                        </span>
+                        <span className="text-xs text-gray-500 dark:text-gray-400">
+                          {new Date(event.timestamp).toLocaleTimeString()}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="text-sm text-gray-600 dark:text-gray-400 mb-2">{event.message}</p>
+                    <div className="space-y-2">
+                      <div className="text-xs text-gray-500 dark:text-gray-400">
+                        <span className="font-medium">タスク:</span> {event.tasks.join(', ')}
+                      </div>
+                      <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
+                        <span>所要時間: {event.duration}分</span>
+                        <span>ダウンタイム: {event.downtime}分</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* パフォーマンス指標 */}
+        <div className="mb-8">
+          <div className="flex items-center mb-6">
+            <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+              <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+              </svg>
+            </div>
+            <h2 className="text-2xl font-bold text-gray-900 dark:text-white ml-3">パフォーマンス指標</h2>
+            <div className="ml-auto flex items-center space-x-4">
+              <div className="flex items-center space-x-2">
+                <div className="w-2 h-2 bg-red-500 rounded-full animate-pulse"></div>
+                <span className="text-sm text-gray-500 dark:text-gray-400 font-medium">リアルタイム監視</span>
+              </div>
+              <div className="text-sm text-gray-500 dark:text-gray-400">
+                最終更新: {performanceData?.lastUpdated ? new Date(performanceData.lastUpdated).toLocaleTimeString() : '--:--:--'}
+              </div>
+            </div>
+          </div>
+
+          {/* パフォーマンスサマリー */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">総合スコア</p>
+                  <p className="text-2xl font-bold text-gray-900 dark:text-white">
+                    {performanceData?.summary?.overallScore || '--'}
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">ページ読み込み時間</p>
+                  <p className="text-2xl font-bold text-gray-900 dark:text-white">
+                    {performanceData?.pageLoadTimes?.average || '--'}ms
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-orange-500 to-red-500 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">メモリ使用率</p>
+                  <p className="text-2xl font-bold text-gray-900 dark:text-white">
+                    {performanceData?.memoryUsage?.percentage || '--'}%
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-pink-500 to-rose-500 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+            <div className="bg-white dark:bg-gray-800 rounded-xl shadow-lg border border-gray-200 dark:border-gray-700 p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm text-gray-600 dark:text-gray-400">CPU使用率</p>
+                  <p className="text-2xl font-bold text-gray-900 dark:text-white">
+                    {performanceData?.cpuUsage?.current || '--'}%
+                  </p>
+                </div>
+                <div className="p-2 bg-gradient-to-br from-rose-500 to-red-500 rounded-lg">
+                  <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+                  </svg>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+            {/* ページ読み込み時間 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">ページ読み込み時間</h3>
+                <div className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  performanceData?.pageLoadTimes?.trend === 'improving' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                  performanceData?.pageLoadTimes?.trend === 'degrading' ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400' :
+                  'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400'
+                }`}>
+                  {performanceData?.pageLoadTimes?.trend === 'improving' ? '改善中' :
+                   performanceData?.pageLoadTimes?.trend === 'degrading' ? '悪化中' : '安定'}
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="text-center">
+                    <p className="text-sm text-gray-600 dark:text-gray-400">平均</p>
+                    <p className="text-xl font-bold text-gray-900 dark:text-white">
+                      {performanceData?.pageLoadTimes?.average || '--'}ms
+                    </p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm text-gray-600 dark:text-gray-400">P95</p>
+                    <p className="text-xl font-bold text-gray-900 dark:text-white">
+                      {performanceData?.pageLoadTimes?.p95 || '--'}ms
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  {performanceData?.pageLoadTimes?.pages?.map((page, index) => (
+                    <div key={index} className="flex items-center justify-between p-3 bg-gray-50 dark:bg-gray-700 rounded-lg">
+                      <div>
+                        <p className="font-medium text-gray-900 dark:text-white text-sm">{page.name}</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">{page.visits} 訪問</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-gray-900 dark:text-white">{page.loadTime}ms</p>
+                        <p className="text-xs text-gray-500 dark:text-gray-400">離脱率 {page?.bounceRate?.toFixed(1) || 0}%</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* メモリ使用量 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">メモリ使用量</h3>
+                <div className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  performanceData?.memoryUsage?.trend === 'increasing' ? 'bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400' :
+                  performanceData?.memoryUsage?.trend === 'decreasing' ? 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400' :
+                  'bg-gray-100 text-gray-800 dark:bg-gray-900/30 dark:text-gray-400'
+                }`}>
+                  {performanceData?.memoryUsage?.trend === 'increasing' ? '増加中' :
+                   performanceData?.memoryUsage?.trend === 'decreasing' ? '減少中' : '安定'}
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">使用量</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {performanceData?.memoryUsage?.current || '--'}GB / {performanceData?.memoryUsage?.total || '--'}GB
+                  </span>
+                </div>
+                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
+                  <div 
+                    className="bg-gradient-to-r from-pink-500 to-rose-500 h-3 rounded-full"
+                    style={{ width: `${performanceData?.memoryUsage?.percentage || 0}%` }}
+                  ></div>
+                </div>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div className="space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">ヒープ</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.memoryUsage?.breakdown?.heap || '--'}GB
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">スタック</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.memoryUsage?.breakdown?.stack || '--'}GB
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">キャッシュ</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.memoryUsage?.breakdown?.cache || '--'}GB
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">バッファ</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.memoryUsage?.breakdown?.buffers || '--'}GB
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
+                  <div className="flex justify-between text-xs text-gray-500 dark:text-gray-400">
+                    <span>GC効率: {performanceData?.memoryUsage?.garbageCollection?.efficiency?.toFixed(1) || '--'}%</span>
+                    <span>平均停止時間: {performanceData?.memoryUsage?.garbageCollection?.averagePause || '--'}ms</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+            {/* CPU使用率 */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">CPU使用率</h3>
+                <div className="text-sm text-gray-500 dark:text-gray-400">
+                  {performanceData?.cpuUsage?.cores || '--'}コア
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="flex justify-between items-center">
+                  <span className="text-sm text-gray-600 dark:text-gray-400">現在の使用率</span>
+                  <span className="text-lg font-bold text-gray-900 dark:text-white">
+                    {performanceData?.cpuUsage?.current || '--'}%
+                  </span>
+                </div>
+                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-3">
+                  <div 
+                    className="bg-gradient-to-r from-rose-500 to-red-500 h-3 rounded-full"
+                    style={{ width: `${performanceData?.cpuUsage?.current || 0}%` }}
+                  ></div>
+                </div>
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div className="space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">ピーク</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.cpuUsage?.peak || '--'}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">平均</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.cpuUsage?.average || '--'}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">温度</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.cpuUsage?.temperature || '--'}°C
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-gray-600 dark:text-gray-400">周波数</span>
+                      <span className="font-medium text-gray-900 dark:text-white">
+                        {performanceData?.cpuUsage?.frequency || '--'}MHz
+                      </span>
+                    </div>
+                  </div>
+                </div>
+                <div className="pt-4 border-t border-gray-200 dark:border-gray-700">
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium text-gray-900 dark:text-white">プロセス</p>
+                    {performanceData?.cpuUsage?.processes?.map((process, index) => (
+                      <div key={index} className="flex items-center justify-between text-xs">
+                        <span className="text-gray-600 dark:text-gray-400">{process.name}</span>
+                        <div className="flex items-center space-x-2">
+                          <span className="text-gray-900 dark:text-white">{process?.cpu?.toFixed(1) || 0}%</span>
+                          <span className="text-gray-500 dark:text-gray-400">{process?.memory?.toFixed(1) || 0}GB</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* データベースパフォーマンス */}
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <div className="flex items-center justify-between mb-6">
+                <h3 className="text-lg font-bold text-gray-900 dark:text-white">データベースパフォーマンス</h3>
+                <div className="text-sm text-gray-500 dark:text-gray-400">
+                  {performanceData?.databasePerformance?.connections?.active || '--'} / {performanceData?.databasePerformance?.connections?.max || '--'} 接続
+                </div>
+              </div>
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="text-center">
+                    <p className="text-sm text-gray-600 dark:text-gray-400">平均クエリ時間</p>
+                    <p className="text-lg font-bold text-gray-900 dark:text-white">
+                      {performanceData?.databasePerformance?.queryTimes?.average || '--'}ms
+                    </p>
+                  </div>
+                  <div className="text-center">
+                    <p className="text-sm text-gray-600 dark:text-gray-400">P95クエリ時間</p>
+                    <p className="text-lg font-bold text-gray-900 dark:text-white">
+                      {performanceData?.databasePerformance?.queryTimes?.p95 || '--'}ms
+                    </p>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex justify-between text-sm">
+                    <span className="text-gray-600 dark:text-gray-400">スロークエリ</span>
+                    <span className="font-medium text-gray-900 dark:text-white">
+                      {performanceData?.databasePerformance?.queryTimes?.slowQueries || '--'}件
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-gray-600 dark:text-gray-400">キャッシュヒット率</span>
+                    <span className="font-medium text-gray-900 dark:text-white">
+                      {performanceData?.databasePerformance?.cache?.hitRate?.toFixed(1) || '--'}%
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-gray-600 dark:text-gray-400">デッドロック</span>
+                    <span className="font-medium text-gray-900 dark:text-white">
+                      {performanceData?.databasePerformance?.locks?.deadlocks || '--'}件
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* ボトルネックと推奨事項 */}
+          {(performanceData?.summary?.bottlenecks?.length || 0) > 0 && (
+            <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+              <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-4">ボトルネックと推奨事項</h3>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div>
+                  <h4 className="font-semibold text-gray-900 dark:text-white mb-2 text-sm">検出されたボトルネック</h4>
+                  <div className="space-y-2">
+                    {performanceData?.summary?.bottlenecks?.map((bottleneck, index) => (
+                      <div key={index} className="flex items-center space-x-2 text-sm">
+                        <div className="w-2 h-2 bg-red-500 rounded-full"></div>
+                        <span className="text-gray-700 dark:text-gray-300">{bottleneck}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <h4 className="font-semibold text-gray-900 dark:text-white mb-2 text-sm">推奨事項</h4>
+                  <div className="space-y-2">
+                    {performanceData?.summary?.recommendations?.map((recommendation, index) => (
+                      <div key={index} className="flex items-center space-x-2 text-sm">
+                        <div className="w-2 h-2 bg-orange-500 rounded-full"></div>
+                        <span className="text-gray-700 dark:text-gray-300">{recommendation}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* システム状況 */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+            <div className="flex items-center mb-6">
+              <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+                <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                </svg>
+              </div>
+              <h3 className="text-xl font-bold text-gray-900 dark:text-white ml-3">システム使用状況</h3>
+            </div>
+            <div className="space-y-6">
+              <div className="flex items-center justify-between p-4 bg-gradient-to-r from-red-50 to-rose-50 dark:from-red-900/20 dark:to-rose-900/20 rounded-xl">
+                <div className="flex items-center">
+                  <div className="w-3 h-3 bg-red-500 rounded-full mr-3"></div>
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">ツール側アクティビティ</span>
+                </div>
+                <span className="text-2xl font-bold text-red-600 dark:text-red-400">
+                  {loading ? '...' : stats?.toolActivity || 0}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-4 bg-gradient-to-r from-orange-50 to-red-50 dark:from-orange-900/20 dark:to-red-900/20 rounded-xl">
+                <div className="flex items-center">
+                  <div className="w-3 h-3 bg-orange-500 rounded-full mr-3"></div>
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">管理者側アクティビティ</span>
+                </div>
+                <span className="text-2xl font-bold text-orange-600 dark:text-orange-400">
+                  {loading ? '...' : stats?.adminActivity || 0}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-4 bg-gradient-to-r from-pink-50 to-rose-50 dark:from-pink-900/20 dark:to-rose-900/20 rounded-xl">
+                <div className="flex items-center">
+                  <div className="w-3 h-3 bg-pink-500 rounded-full mr-3"></div>
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">アクティブユーザー率</span>
+                </div>
+                <span className="text-2xl font-bold text-pink-600 dark:text-pink-400">
+                  {loading ? '...' : (stats?.totalUsers && stats?.totalUsers > 0) ? Math.round((stats.activeUsers / stats.totalUsers) * 100) : 0}%
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-xl border border-gray-200 dark:border-gray-700 p-6 hover:shadow-2xl transition-all duration-300">
+            <div className="flex items-center mb-6">
+              <div className="p-2 bg-gradient-to-br from-rose-500 to-red-600 rounded-lg">
+                <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
+                </svg>
+              </div>
+              <h3 className="text-xl font-bold text-gray-900 dark:text-white ml-3">今月の成長</h3>
+            </div>
+            <div className="space-y-6">
+              <div className="flex items-center justify-between p-4 bg-gradient-to-r from-red-50 to-rose-50 dark:from-red-900/20 dark:to-rose-900/20 rounded-xl">
+                <div className="flex items-center">
+                  <div className="w-3 h-3 bg-red-500 rounded-full mr-3"></div>
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">新規ユーザー</span>
+                </div>
+                <span className="text-2xl font-bold text-red-600 dark:text-red-400">
+                  +{loading ? '...' : stats?.newUsersThisMonth || 0}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-4 bg-gradient-to-r from-orange-50 to-red-50 dark:from-orange-900/20 dark:to-red-900/20 rounded-xl">
+                <div className="flex items-center">
+                  <div className="w-3 h-3 bg-orange-500 rounded-full mr-3"></div>
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">新規チーム</span>
+                </div>
+                <span className="text-2xl font-bold text-orange-600 dark:text-orange-400">
+                  +{loading ? '...' : stats?.newTeamsThisMonth || 0}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-4 bg-gradient-to-r from-pink-50 to-rose-50 dark:from-pink-900/20 dark:to-rose-900/20 rounded-xl">
+                <div className="flex items-center">
+                  <div className="w-3 h-3 bg-pink-500 rounded-full mr-3"></div>
+                  <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">チーム化率</span>
+                </div>
+                <span className="text-2xl font-bold text-pink-600 dark:text-pink-400">
+                  {loading ? '...' : (stats?.totalUsers && stats?.totalUsers > 0) ? Math.round((stats.totalTeams / stats.totalUsers) * 100) : 0}%
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 最近のアクティビティ */}
+        <div className="bg-white/80 dark:bg-gray-800/80 backdrop-blur-xl rounded-2xl shadow-xl border border-white/20 dark:border-gray-700/50 p-6 mb-8 hover:shadow-2xl transition-all duration-300">
+          <div className="flex items-center mb-6">
+            <div className="p-2 bg-gradient-to-br from-red-500 to-rose-600 rounded-lg">
+              <svg className="h-5 w-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+            </div>
+            <h3 className="text-xl font-bold text-gray-900 dark:text-white ml-3">最近のアクティビティ</h3>
+          </div>
+          <div className="space-y-4">
+            {loading ? (
+              <div className="text-center py-12">
+                <div className="relative mx-auto mb-4">
+                  <div className="h-12 w-12 rounded-full border-4 border-red-200 dark:border-red-800 animate-spin">
+                    <div className="absolute inset-0 rounded-full border-4 border-transparent border-t-red-600 dark:border-t-red-400 animate-pulse"></div>
+                  </div>
+                  <div className="absolute inset-0 flex items-center justify-center">
+                    <div className="h-3 w-3 rounded-full bg-gradient-to-r from-red-500 to-rose-500 animate-bounce"></div>
+                  </div>
+                </div>
+                <p className="text-gray-500 dark:text-gray-400 font-medium">読み込み中...</p>
+              </div>
+            ) : recentActivity.length > 0 ? (
+              recentActivity.map((activity, index) => (
+                <div key={index} className="group flex items-center justify-between p-4 bg-gradient-to-r from-gray-50 to-slate-50 dark:from-gray-700/50 dark:to-slate-700/50 rounded-xl hover:from-red-50 hover:to-rose-50 dark:hover:from-red-900/20 dark:hover:to-rose-900/20 transition-all duration-300 hover:shadow-md">
+                  <div className="flex items-center space-x-4">
+                    <div className={`w-3 h-3 rounded-full ${
+                      activity.source === 'tool' ? 'bg-red-500 animate-pulse' : 'bg-gray-500'
+                    }`}></div>
+                    <div>
+                      <p className="text-sm font-semibold text-gray-900 dark:text-white group-hover:text-red-600 dark:group-hover:text-red-400 transition-colors duration-300">
+                        {activity.action}
+                      </p>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 font-medium">
+                        {activity.source === 'tool' ? 'ツール側' : '管理者側'}
+                      </p>
+                    </div>
+                  </div>
+                  <span className="text-xs text-gray-500 dark:text-gray-400 font-medium bg-white/50 dark:bg-gray-800/50 px-2 py-1 rounded-full">
+                    {new Date(activity.timestamp).toLocaleString()}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="text-center py-12">
+                <div className="w-16 h-16 bg-gradient-to-br from-gray-200 to-gray-300 dark:from-gray-700 dark:to-gray-600 rounded-full flex items-center justify-center mx-auto mb-4">
+                  <svg className="h-8 w-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" />
+                  </svg>
+                </div>
+                <p className="text-gray-500 dark:text-gray-400 font-medium">アクティビティがありません</p>
+              </div>
+            )}
+          </div>
+        </div>
+
+      </AdminLayout>
+    </ProtectedRoute>
+  )
+}
